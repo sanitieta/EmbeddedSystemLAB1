@@ -34,3 +34,5 @@ DebugConfig
 
 #CLAUDE
 CLAUDE.md
+requirements.txt
+.claude

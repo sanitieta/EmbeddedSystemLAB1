@@ -8,14 +8,17 @@
 #include "pin_map.h"
 #include "sysctl.h"
 #include "hw_gpio.h"
-#include "systick.h"
+#include "hw_ints.h"
+#include "timer.h"
+#include "interrupt.h"
 
 #define SYSTEM_CLOCK_HZ       16000000UL
 #define BEATS_PER_REVOLUTION  4096UL         // 28BYJ-48: 64 steps/rev rotor, 1:64 gearbox
 #define TARGET_RPM            1UL
 
-// SysTick reload = (clock * 60s) / (beats per rev * rpm) - 1
-#define SYSTICK_RELOAD        ((SYSTEM_CLOCK_HZ * 60UL) / (BEATS_PER_REVOLUTION * TARGET_RPM) - 1)
+// Timer load value = (clock * 60s) / (beats per rev * rpm) - 1
+// Timer period = load + 1 = 234375 ticks ≈ 14.65 ms/step
+#define TIMER_LOAD            ((SYSTEM_CLOCK_HZ * 60UL) / (BEATS_PER_REVOLUTION * TARGET_RPM) - 1)
 
 // 4-phase 8-beat sequence: PF0=bit0, PF1=bit1, PF2=bit2, PF3=bit3
 // Beat  1  2  3  4  5  6  7  8
@@ -36,35 +39,40 @@ static const uint8_t stepper_sequence[8] = {
 
 #define STEPPER_PINS  (GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3)
 
-void SysTickDelay(void);
+static uint8_t step_index = 0;
+
 void S800_GPIO_Init(void);
 
 int main(void)
 {
-    uint8_t step_index = 0;
-
     S800_GPIO_Init();
+
+    SysCtlPeripheralEnable(SYSCTL_PERIPH_TIMER0);
+    while (!SysCtlPeripheralReady(SYSCTL_PERIPH_TIMER0))
+    {
+    }
+
+    TimerConfigure(TIMER0_BASE, TIMER_CFG_PERIODIC);
+    TimerLoadSet(TIMER0_BASE, TIMER_A, TIMER_LOAD);
+    TimerIntEnable(TIMER0_BASE, TIMER_TIMA_TIMEOUT);
+    IntEnable(INT_TIMER0A);
+    IntMasterEnable();
+    TimerEnable(TIMER0_BASE, TIMER_A);
 
     while (1)
     {
-        GPIOPinWrite(GPIO_PORTF_BASE, STEPPER_PINS, stepper_sequence[sizeof(stepper_sequence)-step_index]);
-
-        SysTickDelay();
-
-        step_index++;
-        if (step_index >= 8)
-            step_index = 0;
     }
 }
 
-void SysTickDelay(void)
+void TIMER0A_Handler(void)
 {
-    SysTickPeriodSet(SYSTICK_RELOAD);
-    SysTickEnable();
-    while (!(HWREG(NVIC_ST_CTRL) & NVIC_ST_CTRL_COUNT))
-    {
-    }
-    SysTickDisable();
+    TimerIntClear(TIMER0_BASE, TIMER_TIMA_TIMEOUT);
+
+    GPIOPinWrite(GPIO_PORTF_BASE, STEPPER_PINS, stepper_sequence[sizeof(stepper_sequence) - 1 - step_index]);
+
+    step_index++;
+    if (step_index >= 8)
+        step_index = 0;
 }
 
 void S800_GPIO_Init(void)
