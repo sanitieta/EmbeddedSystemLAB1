@@ -1,0 +1,33 @@
+# Binary directory
+*build*
+
+# VSCode
+.vscode/
+
+# CLion
+.idea/
+
+## MDK-ARM
+#.MDK-ARM
+DebugConfig
+#*uvguix*
+
+*.o
+*.d
+*.hex
+*.bin
+*.elf
+*.axf
+*.crf
+*.map
+*.htm
+*.lnp
+*.dep
+*.lst
+*.scvd
+*.iex
+*.bat
+*.Bak
+*.__i
+*.i
+*.user
