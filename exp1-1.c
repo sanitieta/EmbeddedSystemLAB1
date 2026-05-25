@@ -4,106 +4,80 @@
 #include "debug.h"
 #include "gpio.h"
 #include "hw_types.h"
+#include "hw_nvic.h"
 #include "pin_map.h"
 #include "sysctl.h"
 #include "hw_gpio.h"
+#include "systick.h"
 
+#define SYSTEM_CLOCK_HZ       16000000UL
+#define BEATS_PER_REVOLUTION  4096UL         // 28BYJ-48: 64 steps/rev rotor, 1:64 gearbox
+#define TARGET_RPM            1UL
 
-#define   FASTFLASHTIME			(uint32_t) 300000
-#define   SLOWFLASHTIME			(uint32_t) FASTFLASHTIME*20
+// SysTick reload = (clock * 60s) / (beats per rev * rpm) - 1
+#define SYSTICK_RELOAD        ((SYSTEM_CLOCK_HZ * 60UL) / (BEATS_PER_REVOLUTION * TARGET_RPM) - 1)
 
+// 4-phase 8-beat sequence: PF0=bit0, PF1=bit1, PF2=bit2, PF3=bit3
+// Beat  1  2  3  4  5  6  7  8
+// PF0   H  H  L  L  L  L  L  H
+// PF1   L  H  H  H  L  L  L  L
+// PF2   L  L  L  H  H  H  H  L
+// PF3   L  L  L  L  L  H  H  H
+static const uint8_t stepper_sequence[8] = {
+    0x01,  // Beat 1: PF0
+    0x03,  // Beat 2: PF0+PF1
+    0x02,  // Beat 3: PF1
+    0x06,  // Beat 4: PF1+PF2
+    0x04,  // Beat 5: PF2
+    0x0C,  // Beat 6: PF2+PF3
+    0x08,  // Beat 7: PF3
+    0x09,  // Beat 8: PF3+PF0
+};
 
-void 		Delay(uint32_t value);
-void 		S800_GPIO_Init(void);
-void		FlowLED(uint32_t key_value);
+#define STEPPER_PINS  (GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3)
+
+void SysTickDelay(void);
+void S800_GPIO_Init(void);
 
 int main(void)
 {
-	uint32_t read_key_value;
-	S800_GPIO_Init();
-	while(1)
-  {
-		read_key_value = GPIOPinRead(GPIO_PORTJ_BASE,GPIO_PIN_0)	;				//read the PJ0 key value
-		FlowLED(read_key_value);
-   }
+    uint8_t step_index = 0;
+
+    S800_GPIO_Init();
+
+    while (1)
+    {
+        GPIOPinWrite(GPIO_PORTF_BASE, STEPPER_PINS, stepper_sequence[sizeof(stepper_sequence)-step_index]);
+
+        SysTickDelay();
+
+        step_index++;
+        if (step_index >= 8)
+            step_index = 0;
+    }
 }
 
-void FlowLED(uint32_t key_value)
+void SysTickDelay(void)
 {
-	uint32_t delay_time;
-	static uint8_t current_step = 0;
-
-	if (key_value == 0)							//USR_SW1-PJ0 pressed
-		delay_time = FASTFLASHTIME;
-	else														//USR_SW1-PJ0 released
-		delay_time = SLOWFLASHTIME;
-
-	// Turn off all LEDs
-	GPIOPinWrite(GPIO_PORTN_BASE, GPIO_PIN_1 | GPIO_PIN_0, 0x0);
-	GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_4 | GPIO_PIN_0, 0x0);
-
-	// Turn on one LED based on current step
-	switch (current_step)
-	{
-	case 0:
-		GPIOPinWrite(GPIO_PORTN_BASE, GPIO_PIN_1, GPIO_PIN_1);
-		break;
-	case 1:
-		GPIOPinWrite(GPIO_PORTN_BASE, GPIO_PIN_0, GPIO_PIN_0);
-		break;
-	case 2:
-		GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_4, GPIO_PIN_4);
-		break;
-	case 3:
-		GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_0, GPIO_PIN_0);
-		break;
-	default:
-		current_step = 0;
-		break;
-	}
-
-	Delay(delay_time);
-
-	current_step++;
-	if (current_step >= 4)
-		current_step = 0;
+    SysTickPeriodSet(SYSTICK_RELOAD);
+    SysTickEnable();
+    while (!(HWREG(NVIC_ST_CTRL) & NVIC_ST_CTRL_COUNT))
+    {
+    }
+    SysTickDisable();
 }
-
-void Delay(uint32_t value)
-{
-	uint32_t ui32Loop;
-	for(ui32Loop = 0; ui32Loop < value; ui32Loop++){};
-}
-
 
 void S800_GPIO_Init(void)
 {
-	SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOF);						//Enable PortF
-    //函数原型：void SysCtlPeripheralEnable(uint32_t ui32Peripheral)
-	
-	while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOF));			//Wait for the GPIO moduleF ready
-    //函数原型：bool SysCtlPeripheralReady(uint32_t ui32Peripheral)
-    //如果指定的外设被使能成功，返回true，否则返回false
-	
-	SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOJ);						//Enable PortJ	
-	while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOJ));			//Wait for the GPIO moduleJ ready
+    SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOF);
+    while (!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOF))
+    {
+    }
 
-	SysCtlPeripheralEnable(SYSCTL_PERIPH_GPION);					//Enable PortN
-	while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPION));			//Wait for the GPIO moduleN ready
+    // Unlock PF0 (NMI pin requires unlock sequence)
+    HWREG(GPIO_PORTF_BASE + GPIO_O_LOCK) = GPIO_LOCK_KEY;
+    HWREG(GPIO_PORTF_BASE + GPIO_O_CR) |= GPIO_PIN_0;
 
-	HWREG(GPIO_PORTF_BASE + GPIO_O_LOCK) = GPIO_LOCK_KEY;
-	HWREG(GPIO_PORTF_BASE + GPIO_O_CR) |= GPIO_PIN_0;
-
-    GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE, GPIO_PIN_0);			//Set PF0 as Output pin
-    //函数原型：void GPIOPinTypeGPIOOutput(uint32_t ui32Port, uint8_t ui8Pins)
-    //配置GPIO端口引脚为输出引脚，如果字符型（uint8_t）参数ui8Pins某位为1，则GPIO端口对应位配置为输出引脚
-	GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE, GPIO_PIN_4);			//Set PF4 as Output pin
-	GPIOPinTypeGPIOOutput(GPIO_PORTN_BASE, GPIO_PIN_1);			//Set PN1 as Output pin
-	GPIOPinTypeGPIOOutput(GPIO_PORTN_BASE, GPIO_PIN_0);			//Set PN0 as Output pin
-
-	GPIOPinTypeGPIOInput(GPIO_PORTJ_BASE,GPIO_PIN_0 | GPIO_PIN_1);//Set the PJ0,PJ1 as input pin
-
-	GPIOPadConfigSet(GPIO_PORTJ_BASE,GPIO_PIN_0 | GPIO_PIN_1,GPIO_STRENGTH_2MA,GPIO_PIN_TYPE_STD_WPU);
+    // Configure PF0-PF3 as outputs for stepper motor phases
+    GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE, STEPPER_PINS);
 }
-
-
