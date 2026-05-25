@@ -31,3 +31,6 @@ DebugConfig
 *.__i
 *.i
 *.user
+
+#CLAUDE
+CLAUDE.md

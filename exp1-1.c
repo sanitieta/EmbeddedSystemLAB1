@@ -6,6 +6,7 @@
 #include "hw_types.h"
 #include "pin_map.h"
 #include "sysctl.h"
+#include "hw_gpio.h"
 
 
 #define   FASTFLASHTIME			(uint32_t) 300000
@@ -14,7 +15,7 @@
 
 void 		Delay(uint32_t value);
 void 		S800_GPIO_Init(void);
-void		PF0_Flash(uint32_t key_value);
+void		FlowLED(uint32_t key_value);
 
 int main(void)
 {
@@ -23,22 +24,49 @@ int main(void)
 	while(1)
   {
 		read_key_value = GPIOPinRead(GPIO_PORTJ_BASE,GPIO_PIN_0)	;				//read the PJ0 key value
-		PF0_Flash(read_key_value);
+		FlowLED(read_key_value);
    }
 }
 
-void PF0_Flash(uint32_t key_value)
+void FlowLED(uint32_t key_value)
 {
 	uint32_t delay_time;
-		if (key_value	== 0)						//USR_SW1-PJ0 pressed
-			delay_time							= FASTFLASHTIME;
-		else													//USR_SW1-PJ0 released
-			delay_time							= SLOWFLASHTIME;
-		
-		GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_0, GPIO_PIN_0);			// Turn on the LED.
-		Delay(delay_time);
-		GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_0, 0x0);							// Turn off the LED.
-		Delay(delay_time);
+	static uint8_t current_step = 0;
+
+	if (key_value == 0)							//USR_SW1-PJ0 pressed
+		delay_time = FASTFLASHTIME;
+	else														//USR_SW1-PJ0 released
+		delay_time = SLOWFLASHTIME;
+
+	// Turn off all LEDs
+	GPIOPinWrite(GPIO_PORTN_BASE, GPIO_PIN_1 | GPIO_PIN_0, 0x0);
+	GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_4 | GPIO_PIN_0, 0x0);
+
+	// Turn on one LED based on current step
+	switch (current_step)
+	{
+	case 0:
+		GPIOPinWrite(GPIO_PORTN_BASE, GPIO_PIN_1, GPIO_PIN_1);
+		break;
+	case 1:
+		GPIOPinWrite(GPIO_PORTN_BASE, GPIO_PIN_0, GPIO_PIN_0);
+		break;
+	case 2:
+		GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_4, GPIO_PIN_4);
+		break;
+	case 3:
+		GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_0, GPIO_PIN_0);
+		break;
+	default:
+		current_step = 0;
+		break;
+	}
+
+	Delay(delay_time);
+
+	current_step++;
+	if (current_step >= 4)
+		current_step = 0;
 }
 
 void Delay(uint32_t value)
@@ -51,29 +79,31 @@ void Delay(uint32_t value)
 void S800_GPIO_Init(void)
 {
 	SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOF);						//Enable PortF
-	//º¯ÊıÔ­ĞÍ£ºvoid SysCtlPeripheralEnable(uint32_t ui32Peripheral)
+    //å‡½æ•°åŸå‹ï¼švoid SysCtlPeripheralEnable(uint32_t ui32Peripheral)
 	
 	while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOF));			//Wait for the GPIO moduleF ready
-	//º¯ÊıÔ­ĞÍ£ºbool SysCtlPeripheralReady(uint32_t ui32Peripheral)
-	//Èç¹ûÖ¸¶¨µÄÍâÉè±»Ê¹ÄÜ³É¹¦£¬·µ»Øtrue£¬·ñÔò·µ»Øfalse
+    //å‡½æ•°åŸå‹ï¼šbool SysCtlPeripheralReady(uint32_t ui32Peripheral)
+    //å¦‚æœæŒ‡å®šçš„å¤–è®¾è¢«ä½¿èƒ½æˆåŠŸï¼Œè¿”å›trueï¼Œå¦åˆ™è¿”å›false
 	
 	SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOJ);						//Enable PortJ	
-	while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOJ));			//Wait for the GPIO moduleJ ready	
-	
-  GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE, GPIO_PIN_0);			//Set PF0 as Output pin
-	//º¯ÊıÔ­ĞÍ£ºvoid GPIOPinTypeGPIOOutput(uint32_t ui32Port, uint8_t ui8Pins)
-	//ÅäÖÃGPIO¶Ë¿ÚÒı½ÅÎªÊä³öÒı½Å£¬Èç¹û×Ö·ûĞÍ£¨uint8_t£©²ÎÊıui8PinsÄ³Î»Îª1£¬ÔòGPIO¶Ë¿Ú¶ÔÓ¦Î»ÅäÖÃÎªÊä³öÒı½Å
-	
+	while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOJ));			//Wait for the GPIO moduleJ ready
+
+	SysCtlPeripheralEnable(SYSCTL_PERIPH_GPION);					//Enable PortN
+	while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPION));			//Wait for the GPIO moduleN ready
+
+	HWREG(GPIO_PORTF_BASE + GPIO_O_LOCK) = GPIO_LOCK_KEY;
+	HWREG(GPIO_PORTF_BASE + GPIO_O_CR) |= GPIO_PIN_0;
+
+    GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE, GPIO_PIN_0);			//Set PF0 as Output pin
+    //å‡½æ•°åŸå‹ï¼švoid GPIOPinTypeGPIOOutput(uint32_t ui32Port, uint8_t ui8Pins)
+    //é…ç½®GPIOç«¯å£å¼•è„šä¸ºè¾“å‡ºå¼•è„šï¼Œå¦‚æœå­—ç¬¦å‹ï¼ˆuint8_tï¼‰å‚æ•°ui8PinsæŸä½ä¸º1ï¼Œåˆ™GPIOç«¯å£å¯¹åº”ä½é…ç½®ä¸ºè¾“å‡ºå¼•è„š
+	GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE, GPIO_PIN_4);			//Set PF4 as Output pin
+	GPIOPinTypeGPIOOutput(GPIO_PORTN_BASE, GPIO_PIN_1);			//Set PN1 as Output pin
+	GPIOPinTypeGPIOOutput(GPIO_PORTN_BASE, GPIO_PIN_0);			//Set PN0 as Output pin
+
 	GPIOPinTypeGPIOInput(GPIO_PORTJ_BASE,GPIO_PIN_0 | GPIO_PIN_1);//Set the PJ0,PJ1 as input pin
-	//ÅäÖÃGPIO¶Ë¿ÚÒı½ÅÎªÊäÈëÒı½Å£¬ÓëGPIOPinTypeGPIOOutput()ÀàËÆ¡£GPIO_PIN_0 | GPIO_PIN_1 = 00000011b
-	
+
 	GPIOPadConfigSet(GPIO_PORTJ_BASE,GPIO_PIN_0 | GPIO_PIN_1,GPIO_STRENGTH_2MA,GPIO_PIN_TYPE_STD_WPU);
-	//º¯ÊıÔ­ĞÍ£ºvoid GPIOPadConfigSet(uint32_t ui32Port, uint8_t ui8Pins, uint32_t ui32Strength, uint32_t ui32PinType)
-	//GPIO¶Ë¿ÚÅäÖÃ¡£uint32_t ui32Port£ºGPIO¶Ë¿Ú»ùµØÖ·
-	//ui8Pins£º¶Ë¿ÚÒı½ÅÎ»×éºÏ±íÊ¾£¬Èç10000001b±íÊ¾ÅäÖÃ¶Ë¿ÚµÄD7¡¢D0Î»
-	//ui32Strength£º¶Ë¿ÚµÄÊä³öÇı¶¯ÄÜÁ¦£¬¶ÔÊäÈëÉèÖÃÎŞĞ§£¬¿ÉÑ¡Ïî°üÀ¨GPIO_STRENGTH_2MA/4MA/8MA/8MA_SC/6MA/10MA/12MA
-	//ui32PinType£ºÒı½ÅÀàĞÍ£¬¿ÉÑ¡Ïî°üÀ¨GPIO_PIN_TYPE_STD£¨ÍÆÍì£©¡¢GPIO_PIN_TYPE_STD_WPU£¨ÍÆÍìÉÏÀ­£©¡¢GPIO_PIN_TYPE_STD_WPD£¨ÍÆÍìÏÂÀ­£©¡¢
-	//GPIO_PIN_TYPE_OD£¨¿ªÂ©£©¡¢GPIO_PIN_TYPE_ANALOG£¨Ä£Äâ£©¡¢GPIO_PIN_TYPE_WAKE_HIGH£¨¸ßµçÆ½´Ó¶¬Ãß»½ĞÑ£©¡¢GPIO_PIN_TYPE_WAKE_LOW£¨µÍ£©
 }
 
 
