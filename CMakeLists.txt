@@ -17,6 +17,7 @@ add_definitions(
 file(GLOB_RECURSE TIDRIVER "driverlib/*.c")
 add_executable(${PROJECT_NAME}
   exp1-1.c
+  main.c
   RTE/Device/TM4C1294NCPDT/startup_TM4C129.s
   RTE/Device/TM4C1294NCPDT/system_TM4C129.c
   ${TIDRIVER}
