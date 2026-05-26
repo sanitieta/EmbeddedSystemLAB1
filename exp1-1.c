@@ -13,14 +13,14 @@
 #include "interrupt.h"
 
 #define SYSTEM_CLOCK_HZ       16000000UL
-#define BEATS_PER_REVOLUTION  4096UL         // 28BYJ-48: 64 steps/rev rotor, 1:64 gearbox
+#define BEATS_PER_REVOLUTION  4096UL
 #define TARGET_RPM            1UL
 
 // Timer load value = (clock * 60s) / (beats per rev * rpm) - 1
 // Timer period = load + 1 = 234375 ticks ≈ 14.65 ms/step
 #define TIMER_LOAD            ((SYSTEM_CLOCK_HZ * 60UL) / (BEATS_PER_REVOLUTION * TARGET_RPM) - 1)
 
-// 4-phase 8-beat sequence: PF0=bit0, PF1=bit1, PF2=bit2, PF3=bit3
+// PF0=bit0, PF1=bit1, PF2=bit2, PF3=bit3
 // Beat  1  2  3  4  5  6  7  8
 // PF0   H  H  L  L  L  L  L  H
 // PF1   L  H  H  H  L  L  L  L
@@ -39,7 +39,16 @@ static const uint8_t stepper_sequence[8] = {
 
 #define STEPPER_PINS  (GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3)
 
-static uint8_t step_index = 0;
+#define BUTTON_PJ0              GPIO_PIN_0
+#define BUTTON_PJ1              GPIO_PIN_1
+#define BUTTON_PINS_J           (GPIO_PIN_0 | GPIO_PIN_1)
+
+volatile uint16_t motor_position          = 0;
+volatile uint16_t home_position           = 0;
+volatile uint8_t motor_direction          = 0;
+volatile uint8_t home_reverse_enabled     = 0;
+volatile uint8_t home_reverse_armed       = 0;
+volatile uint8_t btn1_press_flag          = 0;
 
 void S800_GPIO_Init(void);
 
@@ -61,31 +70,95 @@ int main(void)
 
     while (1)
     {
+        if (btn1_press_flag)
+        {
+            btn1_press_flag = 0;
+            motor_direction = !motor_direction;
+        }
     }
 }
 
 void TIMER0A_Handler(void)
 {
+    static uint8_t btn1_prev      = 0;
+    static uint8_t btn1_confirmed = 0;
+    static uint8_t btn2_prev      = 0;
+    static uint8_t btn2_confirmed = 0;
+
     TimerIntClear(TIMER0_BASE, TIMER_TIMA_TIMEOUT);
 
-    GPIOPinWrite(GPIO_PORTF_BASE, STEPPER_PINS, stepper_sequence[sizeof(stepper_sequence) - 1 - step_index]);
+    uint8_t raw = GPIOPinRead(GPIO_PORTJ_BASE, BUTTON_PINS_J);
 
-    step_index++;
-    if (step_index >= 8)
-        step_index = 0;
+    uint8_t btn1_curr = (raw & BUTTON_PJ0) ? 0 : 1;
+    if (btn1_curr && btn1_prev && !btn1_confirmed)
+    {
+        btn1_press_flag = 1;
+        btn1_confirmed = 1;
+    }
+    if (!btn1_curr)
+        btn1_confirmed = 0;
+    btn1_prev = btn1_curr;
+
+    uint8_t btn2_curr = (raw & BUTTON_PJ1) ? 0 : 1;
+    if (btn2_curr && btn2_prev && !btn2_confirmed)
+    {
+        home_position = motor_position;
+        home_reverse_enabled = 1;
+        home_reverse_armed = 0;
+        btn2_confirmed = 1;
+    }
+    if (!btn2_curr)
+        btn2_confirmed = 0;
+    btn2_prev = btn2_curr;
+
+    if (home_reverse_enabled)
+    {
+        if (motor_position != home_position)
+        {
+            home_reverse_armed = 1;
+        }
+        else if (home_reverse_armed)
+        {
+            motor_direction = !motor_direction;
+            home_reverse_armed = 0;
+        }
+    }
+
+    uint8_t output = stepper_sequence[motor_position & 0x07];
+    GPIOPinWrite(GPIO_PORTF_BASE, STEPPER_PINS, output);
+
+    if (motor_direction == 0)
+    {
+        motor_position++;
+        if (motor_position >= BEATS_PER_REVOLUTION)
+            motor_position = 0;
+    }
+    else
+    {
+        if (motor_position == 0)
+            motor_position = BEATS_PER_REVOLUTION - 1;
+        else
+            motor_position--;
+    }
 }
 
 void S800_GPIO_Init(void)
 {
+    SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOJ);
+    while (!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOJ))
+    {
+    }
+    GPIOPinTypeGPIOInput(GPIO_PORTJ_BASE, BUTTON_PINS_J);
+    GPIOPadConfigSet(GPIO_PORTJ_BASE, BUTTON_PINS_J,
+                     GPIO_STRENGTH_2MA, GPIO_PIN_TYPE_STD_WPU);
+
     SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOF);
     while (!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOF))
     {
     }
 
-    // Unlock PF0 (NMI pin requires unlock sequence)
     HWREG(GPIO_PORTF_BASE + GPIO_O_LOCK) = GPIO_LOCK_KEY;
     HWREG(GPIO_PORTF_BASE + GPIO_O_CR) |= GPIO_PIN_0;
 
-    // Configure PF0-PF3 as outputs for stepper motor phases
     GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE, STEPPER_PINS);
 }
